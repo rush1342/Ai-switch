@@ -12,12 +12,14 @@ public class Guard{
     public String handleRequest(Map<String,String> input){
         String agent = input.get("agent");
         String prompt = input.get("prompt");
-
+        if(agent == null || prompt == null) return "Rejected: send agent and prompt";
+        for(int attempt = 0; attempt < 5; attempt++){
         var page = db.getItem(GetItemRequest.builder().tableName("agents").key(Map.of("name",AttributeValue.fromS(agent))).consistentRead(true).build()).item();
         int count = Integer.parseInt(page.getOrDefault("askCount", AttributeValue.fromN("0")).n());
         int repeats = Integer.parseInt(page.getOrDefault("repeats", AttributeValue.fromN("0")).n());
         String lastPrompt = page.getOrDefault("lastPrompt",AttributeValue.fromS("")).s();
         Boolean paused = page.getOrDefault("paused", AttributeValue.fromBool(false)).bool();
+        int version = Integer.parseInt(page.getOrDefault("pageVersion", AttributeValue.fromN("0")).n());
 
         if(paused) return "Paused: waiting to be unpaused";
         repeats = prompt.equals(lastPrompt) ? repeats + 1 : 1;
@@ -30,14 +32,26 @@ public class Guard{
             answer = "Blocked: limit of 3 questions reached";
         }else{
             count++;
-            answer = "Answered: question " + count +"of 3(pretend AI reply)";
+            answer = "Answered: question " + count +"of 3 (pretend AI reply)";
         }
 
-        db.putItem(PutItemRequest.builder().tableName("agents").item(Map.of("name", AttributeValue.fromS(agent),"askCount",AttributeValue.fromN(String.valueOf(count)),"repeats",AttributeValue.fromN(String.valueOf(repeats)),"lastPrompt", AttributeValue.fromS(prompt), "paused", AttributeValue.fromBool(paused))).build());
-        return answer;
+        var save = PutItemRequest.builder().tableName("agents").item(Map.of("name", AttributeValue.fromS(agent),"askCount",AttributeValue.fromN(String.valueOf(count)),"repeats",AttributeValue.fromN(String.valueOf(repeats)),"lastPrompt", AttributeValue.fromS(prompt), "paused", AttributeValue.fromBool(paused), "pageVersion", AttributeValue.fromN(String.valueOf(version + 1))));
+    
 
-       
+       if(version == 0){
+        save.conditionExpression("attribute_not_exists(pageVersion)");
+        }else{
+            save.conditionExpression("pageVersion = :v").expressionAttributeValues(Map.of(":v",AttributeValue.fromN(String.valueOf(version))));
+        }
+        try{
+            db.putItem(save.build());
+            return answer;
+         } catch(ConditionalCheckFailedException e){
 
+    }
+}
+    return "Blocked: too busy, try again";
+      
     }
 }
     
