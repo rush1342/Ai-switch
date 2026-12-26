@@ -2,7 +2,6 @@ import java.util.Map;
 
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
-import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.*;
 
 
@@ -12,22 +11,32 @@ public class Guard{
 
     public String handleRequest(Map<String,String> input){
         String agent = input.get("agent");
+        String prompt = input.get("prompt");
 
+        var page = db.getItem(GetItemRequest.builder().tableName("agents").key(Map.of("name",AttributeValue.fromS(agent))).consistentRead(true).build()).item();
+        int count = Integer.parseInt(page.getOrDefault("askCount", AttributeValue.fromN("0")).n());
+        int repeats = Integer.parseInt(page.getOrDefault("repeats", AttributeValue.fromN("0")).n());
+        String lastPrompt = page.getOrDefault("lastPrompt",AttributeValue.fromS("")).s();
+        Boolean paused = page.getOrDefault("paused", AttributeValue.fromBool(false)).bool();
 
-        var result = db.updateItem(UpdateItemRequest.builder()
-                .tableName("agents")
-                .key(Map.of("name", AttributeValue.fromS(agent)))
-                .updateExpression("ADD askCount :one")
-                .expressionAttributeValues(Map.of(":one", AttributeValue.fromN("1")))
-                .returnValues(ReturnValue.UPDATED_NEW)
-                .build());
-        int count = Integer.parseInt(result.attributes().get("askCount").n());
+        if(paused) return "Paused: waiting to be unpaused";
+        repeats = prompt.equals(lastPrompt) ? repeats + 1 : 1;
+        String answer;
 
-        if (count > 3){
-            return "BLOCKED: " + agent + "reaached the limit of 3 questions ";
+        if(repeats >= 3){
+            paused = true;
+            answer = "Paused: same question 3 times";
+        } else if (count >=3){
+            answer = "Blocked: limit of 3 questions reached";
+        }else{
+            count++;
+            answer = "Answered: question " + count +"of 3(pretend AI reply)";
         }
 
-        return "ANSWERED: question" + count + "has used all 3 questions";
+        db.putItem(PutItemRequest.builder().tableName("agents").item(Map.of("name", AttributeValue.fromS(agent),"askCount",AttributeValue.fromN(String.valueOf(count)),"repeats",AttributeValue.fromN(String.valueOf(repeats)),"lastPrompt", AttributeValue.fromS(prompt), "paused", AttributeValue.fromBool(paused))).build());
+        return answer;
+
+       
 
     }
 }
