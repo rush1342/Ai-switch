@@ -2,10 +2,12 @@ import java.util.Map;
 
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.sns.SnsClient;
 import software.amazon.awssdk.services.dynamodb.model.*;
 
 
 public class Guard{
+    static final SnsClient sns = SnsClient.builder().httpClient(UrlConnectionHttpClient.create()).build();
     static final DynamoDbClient db = DynamoDbClient.builder()
     .httpClient(UrlConnectionHttpClient.create()).build();
 
@@ -45,6 +47,13 @@ public class Guard{
         }
         try{
             db.putItem(save.build());
+            if (paused){
+                try{
+                    sns.publish(r -> r.topicArn(System.getenv("TOPIC_ARN")).subject("Guard paused and agent").message((agent + "repeated the same prompt 3 times.")));
+                } catch(Exception e){
+                    System.out.println("Alert Failed: " + e.getMessage());
+                }
+            }
             return answer;
          } catch(ConditionalCheckFailedException e){
 
